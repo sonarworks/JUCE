@@ -226,8 +226,16 @@ struct VideoComponent::Pimpl   : public Base
         return 0.0f;
     }
 
-    // Selecting the audio output device isn't implemented on this platform, so we only store the identifier.
-    void setAudioOutputDevice (const String& deviceID)  { audioOutputDeviceID = deviceID; }
+    // On macOS the identifier is a Core Audio device UID. iOS can't select the device, so there we only store it.
+    void setAudioOutputDevice (const String& deviceID)
+    {
+        audioOutputDeviceID = deviceID;
+
+       #if JUCE_MAC
+        playerController.setAudioOutputDevice (deviceID);
+       #endif
+    }
+
     String getAudioOutputDevice() const                 { return audioOutputDeviceID; }
 
    #if JUCE_MAC
@@ -711,6 +719,7 @@ private:
 
             wrappedPlayer->setPlayer (player);
             applyActionAtItemEnd();
+            applyAudioOutputDevice();
 
             if (player != nil)
             {
@@ -724,7 +733,21 @@ private:
             return wrappedPlayer->getPlayer();
         }
 
+        // An empty UID means the system's default output device. A playing video switches devices without a reopen.
+        void setAudioOutputDevice (const String& deviceUid)
+        {
+            audioOutputDeviceUid = deviceUid;
+            applyAudioOutputDevice();
+        }
+
     private:
+        void applyAudioOutputDevice()
+        {
+            [getPlayer() setAudioOutputDeviceUniqueID: audioOutputDeviceUid.isEmpty() ? nil : juceStringToNS (audioOutputDeviceUid)];
+        }
+
+        String audioOutputDeviceUid;
+
         struct WrappedPlayer
         {
             virtual ~WrappedPlayer() = default;

@@ -194,11 +194,13 @@ public:
 
     /** Selects the audio output device that the video's sound is played on, or the
         system's default output device for an empty string. On Windows the identifier is
-        the WASAPI endpoint ID, as returned by AudioIODeviceType::DeviceInfo::id.
+        the WASAPI endpoint ID, as returned by AudioIODeviceType::DeviceInfo::id. On macOS
+        it's the Core Audio device UID (kAudioDevicePropertyDeviceUID).
 
-        An open video is reopened on the new device at its position and play state. On a
-        version of Windows that can't select the device, loading fails when the identifier
-        is set. Other platforms only store the identifier.
+        On Windows an open video is reopened on the new device at its position and play
+        state, and on a version of Windows that can't select the device, loading fails when
+        the identifier is set. On macOS an open video switches to the new device while it
+        plays. Other platforms only store the identifier.
 
         @see getAudioOutputDevice
     */
