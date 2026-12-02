@@ -44,7 +44,6 @@ struct VideoComponent::Pimpl : public Component
     Pimpl (VideoComponent& ownerIn, bool /*useNativeControlsIfAvailable*/)
         : owner (ownerIn)
     {
-        setOpaque (true);
     }
 
     //==============================================================================
@@ -97,6 +96,7 @@ struct VideoComponent::Pimpl : public Component
         timeline = {};
         transport = Transport::stopped;
         presenter.reset();
+        lastTickedFrame.reset();
         repaint();
         owner.resized();
         publish();
@@ -222,17 +222,21 @@ struct VideoComponent::Pimpl : public Component
 
     String getAudioOutputDevice() const { return audioEndpointId; }
 
+    void setEndAction (EndAction newEndAction)
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+        endAction = newEndAction;
+
+        if (phase == Phase::open)
+            player->setLoop (endAction == EndAction::loop);
+    }
+
+    EndAction getEndAction() const      { return endAction; }
+
     //==============================================================================
+    // We draw nothing until there's a frame, so that the owner's background shows instead of a filled rectangle.
     void paint (Graphics& g) override
     {
-        if (player == nullptr)
-        {
-            g.fillAll (Colours::grey);
-            return;
-        }
-
-        g.fillAll (Colours::black);
-
         if (framePath == nullptr)
             return;
 
@@ -804,6 +808,7 @@ private:
             player->setPlaybackRate (playbackRate);
 
         player->setVolume (volume);
+        player->setLoop (endAction == EndAction::loop);
 
         if (transport == Transport::playing)
             player->play();
@@ -837,11 +842,21 @@ private:
         player->seek (seconds);
     }
 
-    // The end of the file stops the video until the next play().
+    // The end of the file stops the video until the next play(). A looping engine never ends.
     void applyEnd()
     {
         transport = Transport::ended;
         player->pause();
+
+        // The video stays ended, so that onEndReached is called. We seek the engine directly, because seekEngine()
+        // applies the end, and the next play() seeks to 0 anyway.
+        if (endAction == EndAction::rewindToStart)
+        {
+            pendingSeek = 0.0;
+            player->seek (0.0);
+            presenter.awaitLanding();
+        }
+
         publish();
     }
 
@@ -864,6 +879,7 @@ private:
         player = nullptr;
         pendingSeek.reset();
         presenter.engineReplaced();
+        lastTickedFrame.reset();
         transferFailuresSinceImageChange = 0;
         lastFailedFrame.reset();
 
@@ -1142,7 +1158,15 @@ private:
         }
 
         if (tick.status == TickStatus::newFrame)
+        {
+            // A looping engine goes back to the start without our seek, and the presenter would refuse the earlier
+            // frames until they pass the last one shown, so we let the picture go back with the engine.
+            if (endAction == EndAction::loop && lastTickedFrame.has_value() && tick.presentationTime < *lastTickedFrame)
+                presenter.awaitLanding();
+
+            lastTickedFrame = tick.presentationTime;
             presenter.frameTicked (tick.presentationTime, engineSeeking);
+        }
 
         if (! isShowing())
             return;
@@ -1190,6 +1214,7 @@ private:
     String audioEndpointId;
     double playbackRate = 1.0;
     float volume = 1.0f;
+    EndAction endAction = EndAction::holdLastFrame;
 
     // The owner's transport state, which isPlaying() and isEnded() read, because the engine loses its state in a reopen
     // and doesn't pause at the end of the file.
@@ -1205,6 +1230,7 @@ private:
     Timeline timeline;
     std::optional<double> pendingSeek;   // the target of our last seek, until a vblank sees the engine not seeking
     detail::VideoFramePresenter presenter;
+    std::optional<double> lastTickedFrame;   // the engine's last ticked frame time, to notice a looping engine's wrap
 
     Phase phase = Phase::closed;
     URL openedSource;

@@ -498,6 +498,7 @@ void MediaEnginePlayer::setPlaybackRate (double rate)
 
 double MediaEnginePlayer::getPlaybackRate() const       { return impl->engine->GetPlaybackRate(); }
 void MediaEnginePlayer::setVolume (double newVolume)    { impl->engine->SetVolume (newVolume); }
+void MediaEnginePlayer::setLoop (bool shouldLoop)       { impl->engine->SetLoop (shouldLoop ? TRUE : FALSE); }
 double MediaEnginePlayer::getPosition() const           { return impl->engine->GetCurrentTime(); }
 double MediaEnginePlayer::getDuration() const           { return sanitiseDuration (impl->engine->GetDuration()); }
 bool MediaEnginePlayer::isEnded() const                 { return impl->engine->IsEnded() != FALSE; }

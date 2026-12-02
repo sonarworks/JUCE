@@ -46,16 +46,23 @@ struct VideoComponent::Pimpl   : public Base
     {
         setVisible (true);
 
-        auto* view = playerController.getView();
-        setView (view);
+        // Without native controls on macOS there's no view, and paint() draws the frames.
+        if (auto* view = playerController.getView())
+        {
+            setView (view);
 
-       #if JUCE_MAC
-        [view setNextResponder: [view superview]];
-        [view setWantsLayer: YES];
-       #endif
+           #if JUCE_MAC
+            [view setNextResponder: [view superview]];
+            [view setWantsLayer: YES];
+           #endif
+        }
+        else
+        {
+            setInterceptsMouseClicks (false, false);
+        }
     }
 
-    ~Pimpl()
+    ~Pimpl() override
     {
         close();
         setView (nil);
@@ -115,16 +122,42 @@ struct VideoComponent::Pimpl   : public Base
         playerController.close();
         currentFile = File();
         currentURL = {};
+        stoppedAtEnd = false;
+
+       #if JUCE_MAC
+        frame = {};
+        setOpaque (false);
+        repaint();
+       #endif
     }
 
     bool isOpen() const noexcept        { return playerController.getPlayer() != nil; }
     bool isPlaying() const noexcept     { return ! approximatelyEqual (getSpeed(), 0.0); }
 
-    void play() noexcept                { [playerController.getPlayer() play]; setSpeed (playSpeedMult); }
+    void play() noexcept
+    {
+        // The player stays at the end after it stopped there, so we go back to the start, as on the other platforms.
+        if (stoppedAtEnd)
+            setPosition (0.0);
+
+        [playerController.getPlayer() play];
+        setSpeed (playSpeedMult);
+    }
+
     void stop() noexcept                { [playerController.getPlayer() pause]; }
+
+    void setEndAction (VideoComponent::EndAction newEndAction)
+    {
+        endAction = newEndAction;
+        playerController.setLoopAtEnd (endAction == VideoComponent::EndAction::loop);
+    }
+
+    VideoComponent::EndAction getEndAction() const  { return endAction; }
 
     void setPosition (double newPosition)
     {
+        stoppedAtEnd = false;
+
         if (auto* p = playerController.getPlayer())
         {
             CMTime t = { (CMTimeValue) (100000.0 * newPosition),
@@ -197,6 +230,17 @@ struct VideoComponent::Pimpl   : public Base
     void setAudioOutputDevice (const String& deviceID)  { audioOutputDeviceID = deviceID; }
     String getAudioOutputDevice() const                 { return audioOutputDeviceID; }
 
+   #if JUCE_MAC
+    void paint (Graphics& g) override
+    {
+        if (! frame.isValid())
+            return;
+
+        g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.drawImage (frame, getLocalBounds().toFloat());
+    }
+   #endif
+
     File currentFile;
     URL currentURL;
 
@@ -206,6 +250,12 @@ private:
     class PlayerControllerBase
     {
     public:
+        void setLoopAtEnd (bool shouldLoop)
+        {
+            loopAtEnd = shouldLoop;
+            applyActionAtItemEnd();
+        }
+
         ~PlayerControllerBase()
         {
             // Derived classes must call detachPlayerStatusObserver() before destruction!
@@ -286,7 +336,7 @@ private:
             static void notificationReceived (id self, SEL, NSNotification* notification)
             {
                 if ([notification.name isEqualToString: AVPlayerItemDidPlayToEndTimeNotification])
-                    getOwner (self).playbackReachedEndTime();
+                    getOwner (self).playbackReachedEndTime ((AVPlayerItem*) notification.object);
             }
         };
 
@@ -544,6 +594,13 @@ private:
             playbackObserverAttached = false;
         }
 
+        // A looping player keeps playing at the end, so that playbackReachedEndTime() can go back to the start without
+        // stopping in between.
+        void applyActionAtItemEnd()
+        {
+            [crtp().getPlayer() setActionAtItemEnd: loopAtEnd ? AVPlayerActionAtItemEndNone : AVPlayerActionAtItemEndPause];
+        }
+
     private:
         //==============================================================================
         Derived& crtp() { return static_cast<Derived&> (*this); }
@@ -557,8 +614,16 @@ private:
             owner.playerPreparationFinished (url, r);
         }
 
-        void playbackReachedEndTime()
+        // Called on the thread that posted the notification. When looping, we seek the item right here, because a trip
+        // through the message thread would hold the last frame for longer.
+        void playbackReachedEndTime (AVPlayerItem* item)
         {
+            if (loopAtEnd)
+            {
+                [item seekToTime: kCMTimeZero toleranceBefore: kCMTimeZero toleranceAfter: kCMTimeZero completionHandler: nil];
+                return;
+            }
+
             MessageManager::callAsync ([safeThis = WeakReference<PlayerControllerBase> { this }]() mutable
                                        {
                                            if (safeThis != nullptr)
@@ -587,6 +652,7 @@ private:
         }
 
         bool playerStatusObserverAttached = false, playbackObserverAttached = false;
+        std::atomic<bool> loopAtEnd { false };
 
         JUCE_DECLARE_WEAK_REFERENCEABLE (PlayerControllerBase)
     };
@@ -604,13 +670,20 @@ private:
                 if (useNativeControls)
                     return std::make_unique<WrappedPlayerView>();
 
-                return std::make_unique<WrappedPlayerLayer>();
+                return std::make_unique<WrappedPlayerFrames>();
             }();
         }
 
+        // Returns nil when the frames come from getVideoOutput().
         NSView* getView()
         {
             return wrappedPlayer->getView();
+        }
+
+        // Returns nil without a player or when the frames are shown by getView().
+        AVPlayerItemVideoOutput* getVideoOutput() const
+        {
+            return wrappedPlayer->getVideoOutput();
         }
 
         Result load (NSURL* url)
@@ -637,6 +710,7 @@ private:
             detachPlaybackObserver();
 
             wrappedPlayer->setPlayer (player);
+            applyActionAtItemEnd();
 
             if (player != nil)
             {
@@ -657,24 +731,37 @@ private:
             virtual NSView* getView() const = 0;
             virtual AVPlayer* getPlayer() const = 0;
             virtual void setPlayer (AVPlayer*) = 0;
+            virtual AVPlayerItemVideoOutput* getVideoOutput() const { return nil; }
         };
 
-        class WrappedPlayerLayer : public WrappedPlayer
+        // Hands the frames to the Pimpl, which draws them in paint(). A view would always be drawn over the window's
+        // components, so other components couldn't cover, clip or blend the video.
+        class WrappedPlayerFrames : public WrappedPlayer
         {
         public:
-            WrappedPlayerLayer()
+            NSView* getView() const override                            { return nil; }
+            AVPlayer* getPlayer() const override                        { return player.get(); }
+            AVPlayerItemVideoOutput* getVideoOutput() const override    { return output.get(); }
+
+            void setPlayer (AVPlayer* newPlayer) override
             {
-                [view.get() setLayer: playerLayer.get()];
-                view.get().layer.shouldRasterize = YES;
-                view.get().layer.rasterizationScale = NSScreen.mainScreen.backingScaleFactor;
+                if (output != nullptr)
+                    [[player.get() currentItem] removeOutput: output.get()];
+
+                output = nullptr;
+                player.reset ([newPlayer retain]);
+
+                if (auto* item = [newPlayer currentItem])
+                {
+                    NSDictionary* attributes = @{ (NSString*) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA) };
+                    output.reset ([[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes: attributes]);
+                    [item addOutput: output.get()];
+                }
             }
-            NSView* getView() const override            { return view.get(); }
-            AVPlayer* getPlayer() const override        { return [playerLayer.get() player]; }
-            void setPlayer (AVPlayer* player) override  { [playerLayer.get() setPlayer: player]; }
 
         private:
-            NSUniquePtr<NSView> view                    { [[NSView alloc] init] };
-            NSUniquePtr<AVPlayerLayer> playerLayer      { [[AVPlayerLayer alloc] init] };
+            NSUniquePtr<AVPlayer> player;
+            NSUniquePtr<AVPlayerItemVideoOutput> output;
         };
 
         class WrappedPlayerView : public WrappedPlayer
@@ -753,6 +840,8 @@ private:
                 [playerViewController.get() setPlayer: playerToUse];
             else
                 [playerLayer.get() setPlayer: playerToUse];
+
+            applyActionAtItemEnd();
 
             if (playerToUse != nil)
             {
@@ -842,12 +931,83 @@ private:
 
     void playbackReachedEndTime()
     {
+        // The player stopped at the end, because loop was switched on after the end was posted.
+        if (endAction == VideoComponent::EndAction::loop)
+        {
+            setPosition (0.0);
+            play();
+            return;
+        }
+
         stop();
+
+        if (endAction == VideoComponent::EndAction::rewindToStart)
+            setPosition (0.0);
+        else
+            stoppedAtEnd = true;
+
         NullCheckedInvocation::invoke (owner.onEndReached);
-        //setPosition (0.0);
     }
 
+   #if JUCE_MAC
+    // Copies the output's frame for the next vblank into frame, if the output has a new one.
+    void updateFrame()
+    {
+        auto* output = playerController.getVideoOutput();
+
+        if (output == nil || ! isShowing())
+            return;
+
+        const auto itemTime = [output itemTimeForHostTime: CACurrentMediaTime()];
+
+        if (! [output hasNewPixelBufferForItemTime: itemTime])
+            return;
+
+        const CFUniquePtr<CVPixelBufferRef> buffer { [output copyPixelBufferForItemTime: itemTime itemTimeForDisplay: nullptr] };
+
+        if (buffer == nullptr || CVPixelBufferLockBaseAddress (buffer.get(), kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
+            return;
+
+        const ScopeGuard unlock { [&] { CVPixelBufferUnlockBaseAddress (buffer.get(), kCVPixelBufferLock_ReadOnly); } };
+
+        const auto width = (int) CVPixelBufferGetWidth (buffer.get());
+        const auto height = (int) CVPixelBufferGetHeight (buffer.get());
+        const auto bytesPerRow = CVPixelBufferGetBytesPerRow (buffer.get());
+
+        if (width <= 0 || height <= 0)
+            return;
+
+        if (frame.getWidth() != width || frame.getHeight() != height)
+            frame = Image (Image::ARGB, width, height, false, NativeImageType());
+
+        {
+            // The buffer's opaque BGRA has the memory layout of the image's ARGB. We copy the rows without converting
+            // the video's colour space to sRGB, because the conversion doubles the CPU time for a change of a few
+            // levels at most in the videos we tried.
+            const Image::BitmapData pixels (frame, Image::BitmapData::writeOnly);
+            const auto* source = static_cast<const uint8*> (CVPixelBufferGetBaseAddress (buffer.get()));
+            const auto rowBytes = (size_t) width * 4;
+
+            for (int y = 0; y < height; ++y)
+                std::memcpy (pixels.getLinePointer (y), source + (size_t) y * bytesPerRow, rowBytes);
+        }
+
+        // A video has no transparency, so nothing behind it needs painting once it shows a frame.
+        setOpaque (true);
+        repaint();
+    }
+   #endif
+
     String audioOutputDeviceID;
+    VideoComponent::EndAction endAction = VideoComponent::EndAction::holdLastFrame;
+    bool stoppedAtEnd = false;   // play() starts from 0 while this is set
+
+   #if JUCE_MAC
+    Image frame;
+
+    // Declared last, so that no frame is copied while the members above are destroyed.
+    VBlankAttachment vBlankAttachment { this, [this] { updateFrame(); } };
+   #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Pimpl)
 };

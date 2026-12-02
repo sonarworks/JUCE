@@ -460,6 +460,10 @@ struct VideoComponent::Pimpl : public AndroidViewComponent,
     void setAudioOutputDevice (const String& deviceID)  { audioOutputDeviceID = deviceID; }
     String getAudioOutputDevice() const                 { return audioOutputDeviceID; }
 
+    // The end action isn't implemented on this platform, so we only store it.
+    void setEndAction (VideoComponent::EndAction newEndAction)  { endAction = newEndAction; }
+    VideoComponent::EndAction getEndAction() const              { return endAction; }
+
     File currentFile;
     URL currentURL;
 
@@ -1783,6 +1787,7 @@ private:
    #endif
 
     String audioOutputDeviceID;
+    VideoComponent::EndAction endAction = VideoComponent::EndAction::holdLastFrame;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Pimpl)
 };

@@ -63,6 +63,10 @@ public:
         tailor your own UI. Currently this flag is used on iOS and 64bit macOS.
         Android, Windows and 32bit macOS will always use plain video views without
         dedicated controls.
+
+        On macOS without native controls, and on Windows, the frames are drawn in paint(),
+        so other components can be drawn over the video, and it's clipped and blended like
+        any other component. Nothing is drawn until the first frame is available.
     */
     VideoComponent (bool useNativeControlsIfAvailable);
 
@@ -131,7 +135,30 @@ public:
     */
     Rectangle<int> getVideoNativeSize() const;
 
-    /** Starts the video playing. */
+    /** What the video does when it reaches its end.
+
+        @see setEndAction
+    */
+    enum class EndAction
+    {
+        holdLastFrame,  /**< Stops and keeps showing the last frame. */
+        rewindToStart,  /**< Stops and shows the first frame. */
+        loop            /**< Plays again from the start, without stopping and without calling onEndReached. */
+    };
+
+    /** Sets what the video does when it reaches its end. The default is EndAction::holdLastFrame.
+
+        The setting is kept when another video is loaded, and applies from the next time the video
+        reaches its end. Currently used on macOS, iOS and Windows. Android only stores it.
+
+        @see getEndAction, onEndReached
+    */
+    void setEndAction (EndAction newEndAction);
+
+    /** Returns the value passed to setEndAction(). */
+    EndAction getEndAction() const;
+
+    /** Starts the video playing. After the video stopped at its end, it plays from the start. */
     void play();
 
     /** Stops the video playing. */
@@ -204,7 +231,9 @@ public:
     */
     std::function<void (const String& /*error*/)> onErrorOccurred;
 
-    /** Set this callback to be notified whenever an video has reached an end. */
+    /** Set this callback to be notified whenever a video has reached its end and stopped, after the
+        EndAction was applied. It isn't called while the EndAction is EndAction::loop.
+    */
     std::function<void()> onEndReached;
 
 private:
