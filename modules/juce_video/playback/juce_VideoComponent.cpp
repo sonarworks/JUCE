@@ -101,6 +101,9 @@ URL VideoComponent::getCurrentVideoURL() const              { return pimpl->curr
 double VideoComponent::getVideoDuration() const             { return pimpl->getDuration(); }
 Rectangle<int> VideoComponent::getVideoNativeSize() const   { return pimpl->getNativeSize(); }
 
+void VideoComponent::setEndAction (EndAction newEndAction)  { pimpl->setEndAction (newEndAction); }
+VideoComponent::EndAction VideoComponent::getEndAction() const { return pimpl->getEndAction(); }
+
 void VideoComponent::play()                                 { pimpl->play(); }
 void VideoComponent::stop()                                 { pimpl->stop(); }
 

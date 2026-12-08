@@ -168,6 +168,9 @@ public:
     double getPlaybackRate() const;
     void setVolume (double newVolume);   // 0..1, the engine's own volume, not the system's
 
+    /*  A looping engine goes back to the start by itself at the end, and isn't ended there. */
+    void setLoop (bool shouldLoop);
+
     double getPosition() const;   // seconds
     double getDuration() const;   // seconds, 0 before Listener::loaded()
     bool isEnded() const;
