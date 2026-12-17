@@ -3737,6 +3737,11 @@ private:
 
     void doSettingChange()
     {
+       #if JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+        // The system text antialiasing setting may have changed, so all text needs to be redrawn
+        InvalidateRect (hwnd, nullptr, 0);
+       #endif
+
         forceDisplayUpdate();
 
         auto* dispatcher = VBlankDispatcher::getInstance();

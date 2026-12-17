@@ -490,6 +490,12 @@ auto Direct2DPixelData::createNativeContext() -> std::unique_ptr<Context>
     if (context == nullptr)
         return nullptr;
 
+   #if JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+    // An RGB image has no alpha channel, so ClearType text can be blended onto it correctly
+    if (pixelFormat == Image::RGB)
+        context->SetTextAntialiasMode (Direct2DDeviceContext::getSystemTextAntialiasModeForOpaqueTarget());
+   #endif
+
     const auto maxSize = (int) context->GetMaximumBitmapSize();
 
     if (maxSize < width || maxSize < height)

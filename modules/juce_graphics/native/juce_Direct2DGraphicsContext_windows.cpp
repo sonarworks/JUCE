@@ -1262,6 +1262,23 @@ void Direct2DGraphicsContext::drawGlyphs (Span<const uint16_t> glyphNumbers,
         return true;
     };
 
+   #if JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+    // ClearType relies on the horizontal layout of the display's subpixels, so rotated or sheared
+    // text falls back to greyscale antialiasing.
+    const auto lastTextAntialiasMode = deviceContext->GetTextAntialiasMode();
+    const auto useGreyscale = lastTextAntialiasMode == D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE
+                              && ! textAndWorldTransform.isOnlyTranslationOrScale();
+
+    if (useGreyscale)
+        deviceContext->SetTextAntialiasMode (D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+    const ScopeGuard textAntialiasScope { [&]
+    {
+        if (useGreyscale)
+            deviceContext->SetTextAntialiasMode (lastTextAntialiasMode);
+    } };
+   #endif
+
     if (! tryDrawColourGlyphs())
         deviceContext->DrawGlyphRun (baselineOrigin, &directWriteGlyphRun, brush);
 

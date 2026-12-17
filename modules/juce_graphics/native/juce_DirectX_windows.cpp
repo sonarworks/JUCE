@@ -277,6 +277,24 @@ ComSmartPtr<ID2D1DeviceContext1> Direct2DDeviceContext::create (ComSmartPtr<ID2D
     return result;
 }
 
+#if JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+D2D1_TEXT_ANTIALIAS_MODE Direct2DDeviceContext::getSystemTextAntialiasModeForOpaqueTarget()
+{
+    BOOL smoothingEnabled{};
+    UINT smoothingKind{};
+
+    if (SystemParametersInfo (SPI_GETFONTSMOOTHING, 0, &smoothingEnabled, 0)
+        && smoothingEnabled
+        && SystemParametersInfo (SPI_GETFONTSMOOTHINGTYPE, 0, &smoothingKind, 0)
+        && smoothingKind == FE_FONTSMOOTHINGCLEARTYPE)
+    {
+        return D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE;
+    }
+
+    return D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE;
+}
+#endif
+
 //==============================================================================
 ComSmartPtr<ID2D1Bitmap1> Direct2DBitmap::toBitmap (const Image& image,
                                                     ComSmartPtr<ID2D1DeviceContext1> deviceContext,
