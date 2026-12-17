@@ -425,6 +425,12 @@ private:
         if (deviceContext == nullptr)
             return false;
 
+       #if JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+        // This context is only used for opaque windows. The mode is updated for each frame so that
+        // changes to the system setting take effect without having to recreate the context.
+        deviceContext->SetTextAntialiasMode (Direct2DDeviceContext::getSystemTextAntialiasModeForOpaqueTarget());
+       #endif
+
         if (! Pimpl::prepare())
             return false;
 

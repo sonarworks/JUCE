@@ -87,6 +87,18 @@
  #define JUCE_DISABLE_COREGRAPHICS_FONT_SMOOTHING 0
 #endif
 
+/** Config: JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+
+    Setting this flag makes the Direct2D renderer on Windows draw text with ClearType when
+    ClearType is enabled in the system settings. This only applies to text that is drawn directly
+    onto an opaque target, i.e. an opaque window or an Image::RGB image. Text drawn onto targets
+    with an alpha channel, inside transparency layers and non-rectangular clip regions, or with a
+    rotated or sheared transform, always uses greyscale antialiasing.
+*/
+#ifndef JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+ #define JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING 0
+#endif
+
 #ifndef JUCE_INCLUDE_PNGLIB_CODE
  #define JUCE_INCLUDE_PNGLIB_CODE 1
 #endif

@@ -197,6 +197,13 @@ struct Direct2DDeviceContext
         return adapter != nullptr ? create (adapter->direct2DDevice) : nullptr;
     }
 
+   #if JUCE_DIRECT2D_FOLLOW_SYSTEM_TEXT_ANTIALIASING
+    /*  ClearType can't be blended correctly onto a target with an alpha channel, so the result
+        must only be applied to device contexts that draw onto opaque targets.
+    */
+    static D2D1_TEXT_ANTIALIAS_MODE getSystemTextAntialiasModeForOpaqueTarget();
+   #endif
+
     Direct2DDeviceContext() = delete;
 };
 
